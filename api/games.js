@@ -11,7 +11,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    // Clean input if a full URL was pasted
     let cleaned = input.trim().replace(/\/$/, '');
     const idMatch = cleaned.match(/steamcommunity\.com\/id\/([^/]+)/i);
     const profileMatch = cleaned.match(/steamcommunity\.com\/profiles\/(\d+)/i);
@@ -35,10 +34,16 @@ export default async function handler(req, res) {
       }
     }
 
-    // Fetch Owned Games
-    const gamesUrl = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${apiKey}&steamid=${steamId}&include_appinfo=true&include_played_free_games=true`;
-    const gamesRes = await fetch(gamesUrl);
+    // Fetch Player Summary & Owned Games in parallel
+    const [profileRes, gamesRes] = await Promise.all([
+      fetch(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${apiKey}&steamids=${steamId}`),
+      fetch(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${apiKey}&steamid=${steamId}&include_appinfo=true&include_played_free_games=true`)
+    ]);
+
+    const profileData = await profileRes.json();
     const gamesData = await gamesRes.json();
+
+    const player = profileData.response?.players?.[0] || null;
 
     if (!gamesData.response || !gamesData.response.games) {
       return res.status(403).json({
@@ -46,18 +51,26 @@ export default async function handler(req, res) {
       });
     }
 
-    // Sort alphabetically by game name
-    const games = gamesData.response.games
-      .map((g) => ({
-        appid: g.appid,
-        name: g.name || `Unknown App (${g.appid})`,
-        playtime_hours: Math.round((g.playtime_forever / 60) * 10) / 10
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const games = gamesData.response.games.map((g) => ({
+      appid: g.appid,
+      name: g.name || `Unknown App (${g.appid})`,
+      playtime_minutes: g.playtime_forever || 0,
+      playtime_hours: Math.round(((g.playtime_forever || 0) / 60) * 10) / 10,
+      playtime_2weeks_hours: Math.round(((g.playtime_2weeks || 0) / 60) * 10) / 10,
+      header_image: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${g.appid}/capsule_sm_120.jpg`
+    }));
 
     return res.status(200).json({
-      steamId,
+      profile: player
+        ? {
+            steamId,
+            personaName: player.personaname,
+            avatar: player.avatarmedium,
+            profileUrl: player.profileurl
+          }
+        : { steamId },
       gameCount: gamesData.response.game_count,
+      totalHours: Math.round(games.reduce((acc, g) => acc + g.playtime_minutes, 0) / 60),
       games
     });
   } catch (err) {
