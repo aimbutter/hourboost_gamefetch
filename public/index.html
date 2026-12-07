@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Steam GameID Fetcher</title>
+  <style>
+    :root {
+      --bg: #171a21;
+      --card: #1b2838;
+      --accent: #66c0f4;
+      --text: #c7d5e0;
+      --muted: #8f98a0;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem 1rem;
+      display: flex;
+      justify-content: center;
+    }
+    .container {
+      width: 100%;
+      max-width: 800px;
+    }
+    h1 {
+      color: #fff;
+      margin-bottom: 0.25rem;
+    }
+    p.subtitle {
+      color: var(--muted);
+      margin-top: 0;
+      margin-bottom: 1.5rem;
+    }
+    .search-box {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1.5rem;
+    }
+    input {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      border-radius: 6px;
+      border: 1px solid #2a475e;
+      background: var(--card);
+      color: #fff;
+      font-size: 1rem;
+    }
+    input:focus {
+      outline: 2px solid var(--accent);
+    }
+    button {
+      padding: 0.75rem 1.5rem;
+      border: none;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #171a21;
+      font-weight: 700;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .error {
+      background: rgba(217, 83, 79, 0.2);
+      border: 1px solid #d9534f;
+      color: #ff9b98;
+      padding: 1rem;
+      border-radius: 6px;
+      margin-bottom: 1rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 0.75rem 1rem;
+      text-align: left;
+      border-bottom: 1px solid #2a475e;
+    }
+    th {
+      background: #2a475e;
+      color: #fff;
+    }
+    .appid-badge {
+      font-family: monospace;
+      background: #171a21;
+      color: var(--accent);
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .appid-badge:hover {
+      background: var(--accent);
+      color: #171a21;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Steam GameID (AppID) Fetcher</h1>
+    <p class="subtitle">Enter a SteamID64, custom vanity name, or full Steam profile URL.</p>
+
+    <form class="search-box" id="searchForm">
+      <input type="text" id="steamInput" placeholder="e.g. gabelogannewell or 76561197960287930" required />
+      <button type="submit" id="submitBtn">Fetch IDs</button>
+    </form>
+
+    <div id="errorBox" class="error" style="display: none;"></div>
+
+    <div id="resultsSection" style="display: none;">
+      <div class="toolbar">
+        <div id="summaryText"></div>
+        <div>
+          <input type="text" id="filterInput" placeholder="Filter games..." style="padding: 0.4rem 0.75rem; font-size: 0.9rem;" />
+          <button type="button" id="copyAllBtn" style="padding: 0.45rem 0.9rem; font-size: 0.9rem;">Copy All IDs</button>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>AppID (GameID)</th>
+            <th>Game Name</th>
+            <th>Playtime</th>
+          </tr>
+        </thead>
+        <tbody id="gamesTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('searchForm');
+    const steamInput = document.getElementById('steamInput');
+    const submitBtn = document.getElementById('submitBtn');
+    const errorBox = document.getElementById('errorBox');
+    const resultsSection = document.getElementById('resultsSection');
+    const summaryText = document.getElementById('summaryText');
+    const gamesTableBody = document.getElementById('gamesTableBody');
+    const filterInput = document.getElementById('filterInput');
+    const copyAllBtn = document.getElementById('copyAllBtn');
+
+    let allGames = [];
+
+    function renderTable(games) {
+      gamesTableBody.innerHTML = games.map(g => `
+        <tr>
+          <td><span class="appid-badge" title="Click to copy" onclick="navigator.clipboard.writeText('${g.appid}')">${g.appid}</span></td>
+          <td>${g.name}</td>
+          <td>${g.playtime_hours} hrs</td>
+        </tr>
+      `).join('');
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorBox.style.display = 'none';
+      resultsSection.style.display = 'none';
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Fetching...';
+
+      try {
+        const res = await fetch(`/api/games?input=${encodeURIComponent(steamInput.value)}`);
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Something went wrong');
+        }
+
+        allGames = data.games;
+        summaryText.innerHTML = `<strong>SteamID64:</strong> ${data.steamId} &bull; <strong>Games Found:</strong> ${data.gameCount}`;
+        renderTable(allGames);
+        resultsSection.style.display = 'block';
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.style.display = 'block';
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Fetch IDs';
+      }
+    });
+
+    filterInput.addEventListener('input', (e) => {
+      const term = e.target.value.toLowerCase();
+      const filtered = allGames.filter(g => 
+        g.name.toLowerCase().includes(term) || String(g.appid).includes(term)
+      );
+      renderTable(filtered);
+    });
+
+    copyAllBtn.addEventListener('click', () => {
+      const ids = allGames.map(g => g.appid).join(', ');
+      navigator.clipboard.writeText(ids);
+      copyAllBtn.textContent = 'Copied!';
+      setTimeout(() => (copyAllBtn.textContent = 'Copy All IDs'), 1500);
+    });
+  </script>
+</body>
+</html>
