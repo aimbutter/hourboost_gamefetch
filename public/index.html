@@ -9,12 +9,12 @@
       --bg: #171a21;
       --card: #1b2838;
       --card-hover: #223246;
+      --card-selected: #243b55;
       --border: #2a475e;
       --accent: #66c0f4;
       --accent-hover: #8ed2fa;
       --text: #c7d5e0;
       --muted: #8f98a0;
-      --success: #5c7e10;
     }
     * { box-sizing: border-box; }
     body {
@@ -26,7 +26,7 @@
       display: flex;
       justify-content: center;
     }
-    .container { width: 100%; max-width: 960px; }
+    .container { width: 100%; max-width: 980px; }
     h1 { color: #fff; margin: 0 0 0.25rem; }
     p.subtitle { color: var(--muted); margin: 0 0 1.5rem; }
 
@@ -51,9 +51,9 @@
       font-weight: 700;
       font-size: 0.95rem;
       cursor: pointer;
-      transition: background 0.15s;
+      transition: background 0.15s, opacity 0.15s;
     }
-    button:hover { background: var(--accent-hover); }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
     button.secondary {
       background: var(--card);
       color: var(--text);
@@ -62,8 +62,12 @@
       padding: 0.5rem 0.85rem;
       font-size: 0.85rem;
     }
-    button.secondary:hover { background: var(--border); color: #fff; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary:hover:not(:disabled) { background: var(--border); color: #fff; }
+    button.primary-sm {
+      padding: 0.5rem 0.9rem;
+      font-size: 0.85rem;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Profile Banner */
     .profile-card {
@@ -98,6 +102,12 @@
       display: flex; align-items: center; gap: 0.35rem;
       font-size: 0.85rem; color: var(--muted); cursor: pointer;
     }
+    input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
 
     /* Table */
     .table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); }
@@ -105,7 +115,9 @@
     th, td { padding: 0.65rem 0.9rem; text-align: left; border-bottom: 1px solid var(--border); }
     th { background: #223548; color: #fff; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; }
     tr:hover td { background: var(--card-hover); }
-    .game-cell { display: flex; align-items: center; gap: 0.75rem; }
+    tr.selected td { background: var(--card-selected); }
+    .col-check { width: 42px; text-align: center; }
+    .game-cell { display: flex; align-items: center; gap: 0.75rem; cursor: pointer; }
     .game-thumb { width: 92px; height: 34px; object-fit: cover; border-radius: 3px; background: #10161d; }
     .appid-badge {
       font-family: monospace;
@@ -142,6 +154,7 @@
       padding: 0.65rem 1.1rem; border-radius: 6px;
       font-weight: 700; opacity: 0; pointer-events: none;
       transition: opacity 0.2s;
+      z-index: 100;
     }
     #toast.show { opacity: 1; }
   </style>
@@ -149,7 +162,7 @@
 <body>
   <div class="container">
     <h1>Steam GameID & Library Explorer</h1>
-    <p class="subtitle">Lookup AppIDs, inspect playtimes, and export libraries in CSV, JSON, or TXT.</p>
+    <p class="subtitle">Lookup AppIDs, select specific games, and copy or export your list.</p>
 
     <form class="search-box" id="searchForm">
       <input type="text" id="steamInput" placeholder="SteamID64, custom vanity URL, or full profile link..." required />
@@ -176,7 +189,9 @@
         </div>
 
         <div class="toolbar-group">
-          <button type="button" class="secondary" id="copyIdsBtn">Copy IDs</button>
+          <button type="button" class="primary-sm" id="copySelectedBtn" disabled>Copy Selected (0)</button>
+          <button type="button" class="secondary" id="clearSelectionBtn" style="display: none;">Clear</button>
+          <button type="button" class="secondary" id="copyIdsBtn">Copy All Filtered</button>
           <button type="button" class="secondary" id="exportTxtBtn">.TXT</button>
           <button type="button" class="secondary" id="exportCsvBtn">.CSV</button>
           <button type="button" class="secondary" id="exportJsonBtn">.JSON</button>
@@ -187,6 +202,9 @@
         <table>
           <thead>
             <tr>
+              <th class="col-check">
+                <input type="checkbox" id="selectAllCheckbox" title="Select / Deselect all visible" />
+              </th>
               <th>AppID</th>
               <th>Game</th>
               <th>Playtime</th>
@@ -212,10 +230,14 @@
     const filterInput = document.getElementById('filterInput');
     const sortSelect = document.getElementById('sortSelect');
     const hideUnplayed = document.getElementById('hideUnplayed');
+    const selectAllCheckbox = document.getElementById('selectAllCheckbox');
+    const copySelectedBtn = document.getElementById('copySelectedBtn');
+    const clearSelectionBtn = document.getElementById('clearSelectionBtn');
     const toast = document.getElementById('toast');
 
     let allGames = [];
     let currentFiltered = [];
+    let selectedAppIds = new Set();
     let currentSteamId = '';
 
     function showToast(msg) {
@@ -239,6 +261,36 @@
       URL.revokeObjectURL(url);
     }
 
+    function updateSelectionUI() {
+      const count = selectedAppIds.size;
+      copySelectedBtn.textContent = `Copy Selected (${count})`;
+      copySelectedBtn.disabled = count === 0;
+      clearSelectionBtn.style.display = count > 0 ? 'inline-block' : 'none';
+
+      // Sync header "Select All" checkbox with currently visible rows
+      if (currentFiltered.length === 0) {
+        selectAllCheckbox.checked = false;
+        selectAllCheckbox.indeterminate = false;
+      } else {
+        const visibleSelectedCount = currentFiltered.filter(g => selectedAppIds.has(g.appid)).length;
+        selectAllCheckbox.checked = visibleSelectedCount === currentFiltered.length;
+        selectAllCheckbox.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < currentFiltered.length;
+      }
+    }
+
+    function toggleGameSelection(appid) {
+      if (selectedAppIds.has(appid)) {
+        selectedAppIds.delete(appid);
+      } else {
+        selectedAppIds.add(appid);
+      }
+      const row = document.getElementById(`row-${appid}`);
+      const cb = document.getElementById(`cb-${appid}`);
+      if (row) row.classList.toggle('selected', selectedAppIds.has(appid));
+      if (cb) cb.checked = selectedAppIds.has(appid);
+      updateSelectionUI();
+    }
+
     function applyFiltersAndSort() {
       const term = filterInput.value.toLowerCase();
       const sortBy = sortSelect.value;
@@ -260,28 +312,59 @@
 
       currentFiltered = list;
       renderTable(list);
+      updateSelectionUI();
     }
 
     function renderTable(games) {
-      gamesTableBody.innerHTML = games.map(g => `
-        <tr>
-          <td>
-            <span class="appid-badge" title="Click to copy AppID" onclick="copyText('${g.appid}', 'Copied AppID ${g.appid}')">${g.appid}</span>
-          </td>
-          <td>
-            <div class="game-cell">
-              <img class="game-thumb" src="${g.header_image}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" />
-              <span>${g.name}</span>
-            </div>
-          </td>
-          <td>${g.playtime_hours} hrs</td>
-          <td class="ext-links">
-            <a href="https://store.steampowered.com/app/${g.appid}" target="_blank" rel="noopener">Store</a>
-            <a href="https://steamdb.info/app/${g.appid}/" target="_blank" rel="noopener">SteamDB</a>
-          </td>
-        </tr>
-      `).join('');
+      gamesTableBody.innerHTML = games.map(g => {
+        const isChecked = selectedAppIds.has(g.appid);
+        return `
+          <tr id="row-${g.appid}" class="${isChecked ? 'selected' : ''}">
+            <td class="col-check">
+              <input type="checkbox" id="cb-${g.appid}" ${isChecked ? 'checked' : ''} onchange="toggleGameSelection(${g.appid})" />
+            </td>
+            <td>
+              <span class="appid-badge" title="Click to copy single AppID" onclick="copyText('${g.appid}', 'Copied AppID ${g.appid}')">${g.appid}</span>
+            </td>
+            <td>
+              <div class="game-cell" onclick="toggleGameSelection(${g.appid})">
+                <img class="game-thumb" src="${g.header_image}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" />
+                <span>${g.name}</span>
+              </div>
+            </td>
+            <td>${g.playtime_hours} hrs</td>
+            <td class="ext-links">
+              <a href="https://store.steampowered.com/app/${g.appid}" target="_blank" rel="noopener">Store</a>
+              <a href="https://steamdb.info/app/${g.appid}/" target="_blank" rel="noopener">SteamDB</a>
+            </td>
+          </tr>
+        `;
+      }).join('');
     }
+
+    selectAllCheckbox.addEventListener('change', (e) => {
+      const checked = e.target.checked;
+      currentFiltered.forEach(g => {
+        if (checked) {
+          selectedAppIds.add(g.appid);
+        } else {
+          selectedAppIds.delete(g.appid);
+        }
+      });
+      renderTable(currentFiltered);
+      updateSelectionUI();
+    });
+
+    copySelectedBtn.addEventListener('click', () => {
+      const formatted = Array.from(selectedAppIds).join(',');
+      copyText(formatted, `Copied ${selectedAppIds.size} selected AppIDs!`);
+    });
+
+    clearSelectionBtn.addEventListener('click', () => {
+      selectedAppIds.clear();
+      renderTable(currentFiltered);
+      updateSelectionUI();
+    });
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -297,6 +380,7 @@
         if (!res.ok) throw new Error(data.error || 'Something went wrong');
 
         allGames = data.games;
+        selectedAppIds.clear();
         currentSteamId = data.profile.steamId;
 
         profileCard.innerHTML = `
@@ -337,22 +421,28 @@
     hideUnplayed.addEventListener('change', applyFiltersAndSort);
 
     document.getElementById('copyIdsBtn').addEventListener('click', () => {
-      const ids = currentFiltered.map(g => g.appid).join(', ');
+      const ids = currentFiltered.map(g => g.appid).join(',');
       copyText(ids, `Copied ${currentFiltered.length} AppIDs!`);
     });
 
     document.getElementById('exportTxtBtn').addEventListener('click', () => {
-      const txt = currentFiltered.map(g => g.appid).join('\n');
-      downloadFile(txt, `steam-appids-${currentSteamId}.txt`, 'text/plain');
+      const source = selectedAppIds.size > 0 ? Array.from(selectedAppIds) : currentFiltered.map(g => g.appid);
+      downloadFile(source.join('\n'), `steam-appids-${currentSteamId}.txt`, 'text/plain');
     });
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {
-      const rows = [['AppID', 'Name', 'Playtime_Hours'], ...currentFiltered.map(g => [g.appid, `"${g.name.replace(/"/g, '""')}"`, g.playtime_hours])];
+      const source = selectedAppIds.size > 0
+        ? allGames.filter(g => selectedAppIds.has(g.appid))
+        : currentFiltered;
+      const rows = [['AppID', 'Name', 'Playtime_Hours'], ...source.map(g => [g.appid, `"${g.name.replace(/"/g, '""')}"`, g.playtime_hours])];
       downloadFile(rows.map(r => r.join(',')).join('\n'), `steam-library-${currentSteamId}.csv`, 'text/csv');
     });
 
     document.getElementById('exportJsonBtn').addEventListener('click', () => {
-      downloadFile(JSON.stringify(currentFiltered, null, 2), `steam-library-${currentSteamId}.json`, 'application/json');
+      const source = selectedAppIds.size > 0
+        ? allGames.filter(g => selectedAppIds.has(g.appid))
+        : currentFiltered;
+      downloadFile(JSON.stringify(source, null, 2), `steam-library-${currentSteamId}.json`, 'application/json');
     });
   </script>
 </body>
