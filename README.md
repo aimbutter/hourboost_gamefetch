@@ -1,4 +1,4 @@
-This website is for my hourboost bot on Discord. hourboostgamefetch.vercel.app
+This website is for my hourboost bot on Discord. https://hourboostgamefetch.vercel.app
 
 
 Bot can be added here: https://discord.com/users/1369527151229145118 or DM @alwaysinmyheart on Discord
